@@ -4,17 +4,13 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
-import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.world.level.storage.loot.LootParams;
 import net.minecraft.world.level.storage.loot.LootTable;
-import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
-import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 
 import java.util.List;
@@ -27,7 +23,7 @@ public class Command {
             Commands.literal("simroll")
                 .requires(source -> source.hasPermission(2))
 
-                    .then(Commands.argument("table", StringArgumentType.string())
+                    .then(Commands.literal("sim").then(Commands.argument("table", StringArgumentType.string())
                             .suggests((ctx, builder) -> {
                                 var tables = ctx.getSource()
                                         .getServer()
@@ -38,10 +34,35 @@ public class Command {
                             })
                             .then(Commands.argument("rolls", IntegerArgumentType.integer(1, 10000))
                             .executes(Command::executeRolls))
-                    )
+                    ))
                     .then(Commands.literal("cancel").executes(Command::executeCancel))
                     .then(Commands.literal("progress").executes(Command::executeProgress))
+                    .then(Commands.literal("iterations").then(Commands.argument("amount", IntegerArgumentType.integer(1)).executes(Command::executeUpdateIterations)))
+                    .then(Commands.literal("finish").executes(Command::executeForceFinish))
         );
+    }
+
+    private static int executeForceFinish(CommandContext<CommandSourceStack> context) {
+        if (LootTableDisplay.MANAGER.tryForceFinish()) {
+            context.getSource().sendSuccess(
+                () -> Component.literal("Finished current roll."),
+    false
+            );
+        } else {
+            context.getSource().sendFailure(Component.literal("No roll to force finish."));
+        }
+
+        return 1;
+    }
+
+    private static int executeUpdateIterations(CommandContext<CommandSourceStack> ctx) {
+        int iterations =  IntegerArgumentType.getInteger(ctx, "amount");
+        LootTableDisplay.MANAGER.setRollsPerTick(iterations);
+        ctx.getSource().sendSuccess(
+            () -> Component.literal(String.format("Iterations per tick updated to %d", iterations)),
+false
+        );
+        return 1;
     }
 
     private static int executeProgress(CommandContext<CommandSourceStack> ctx) {
@@ -78,12 +99,7 @@ public class Command {
                 .filter(lootTable -> lootTable != LootTable.EMPTY)
                 .toList();
 
-        LootParams params = new LootParams.Builder(source.getLevel())
-                .withOptionalParameter(LootContextParams.ORIGIN, source.getPosition())
-                .withOptionalParameter(LootContextParams.THIS_ENTITY, source.getEntity())
-                .create(LootContextParamSets.EMPTY);
-
-        SimRollData data = new SimRollData(rolls, validTables, params, source.getPlayer());
+        SimRollData data = new SimRollData(rolls, validTables, source.getPlayer());
 
         if (LootTableDisplay.MANAGER.tryRun(data)) {
             source.sendSuccess(() -> Component.literal(String.format("Queued loot simulation against %d tables with %d rolls", validTables.size(), rolls)), false);

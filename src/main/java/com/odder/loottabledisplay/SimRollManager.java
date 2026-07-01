@@ -7,7 +7,6 @@ import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.Style;
-import net.minecraft.resources.ResourceLocation;
 import net.neoforged.fml.loading.FMLPaths;
 
 import java.io.FileWriter;
@@ -16,12 +15,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.LinkedHashMap;
-import java.util.Map;
-import java.util.stream.Collectors;
 
 public class SimRollManager {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+
+    private int rollsPerTick = 1;
 
     private SimRollProgress progress;
 
@@ -53,6 +51,19 @@ public class SimRollManager {
         return null;
     }
 
+    public boolean tryForceFinish() {
+        if (this.progress != null) {
+            this.progress.forceFinish();
+            return true;
+        }
+
+        return false;
+    }
+
+    public void setRollsPerTick(int rollsPerTick) {
+        this.rollsPerTick = Math.max(rollsPerTick, 1);
+    }
+
     public float getProgress() {
         if (progress == null) return 0.0f;
 
@@ -77,20 +88,19 @@ public class SimRollManager {
 
     public void tick() {
         if (progress != null) {
-            progress.runNext();
+            for (int i = 0; i < Math.min(this.rollsPerTick, progress.data.rolls) && !progress.isFinished(); i++) {
+                progress.runNext();
+            }
 
             if (progress.isFinished()) {
-                var counts = progress.getCounts();
-                var sortedDrops = counts.entrySet().stream()
-                        .sorted(Map.Entry.<ResourceLocation, Integer>comparingByValue().reversed())
-                        .collect(Collectors.toMap(
-                                Map.Entry::getKey,
-                                Map.Entry::getValue,
-                                (oldValue, newValue) -> oldValue,
-                                LinkedHashMap::new
-                        ));
+                var output = new JsonObject();
+                var results = progress.getResults();
 
-                Path savePath = saveJsonToRoot(GSON.toJsonTree(sortedDrops).getAsJsonObject());
+                output.add("counts", GSON.toJsonTree(results.getCounts()).getAsJsonObject());
+                output.add("tableCount", GSON.toJsonTree(results.getTableCounts()).getAsJsonObject());
+
+                Path savePath = saveJsonToRoot(output);
+
                 Component pathComponent = Component.literal(savePath.getFileName().toString())
                         .withStyle(Style.EMPTY
                                 .withColor(0x55FF55)
@@ -98,6 +108,7 @@ public class SimRollManager {
                                 .withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_FILE, savePath.toString()))
                                 .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal("Open in file explorer")))
                         );
+
                 Component notification = Component.literal("Simroll finished, results saved to: ").append(pathComponent);
                 progress.data.initiator.sendSystemMessage(notification);
                 progress = null;
